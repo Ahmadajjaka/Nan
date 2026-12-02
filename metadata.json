@@ -1,0 +1,6 @@
+{
+  "name": "خردوات المامو",
+  "description": "نظام محاسبة ومخزون ونقطة بيع متكامل لمتجر خردوات المامو بإدارة أحمد نوار المامو مع دعم العملتين (USD/SYP) والعمل بدون إنترنت.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

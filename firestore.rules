@@ -1,0 +1,635 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUidList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email == 'ahmadmamo88810@gmail.com';
+    }
+
+    function storeExists(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId));
+    }
+
+    function isAdmin(storeId) {
+      return isSignedIn() && (
+        isBootstrapAdmin() ||
+        (storeExists(storeId) && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid)
+      );
+    }
+
+    function isActiveMember(storeId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data.active == true;
+    }
+
+    function hasPermission(storeId, perm) {
+      return isAdmin(storeId) || (
+        isActiveMember(storeId) &&
+        get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data[perm] == true
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+
+    function isValidStore(data) {
+      return isValidShortStr(data.ownerUid, 1, 128) &&
+             isValidShortStr(data.storeName, 1, 120) &&
+             isValidShortStr(data.ownerName, 1, 120) &&
+             (!('phone' in data) || isValidShortStr(data.phone, 0, 40)) &&
+             (!('address' in data) || isValidShortStr(data.address, 0, 200)) &&
+             (!('receiptFooter' in data) || isValidShortStr(data.receiptFooter, 0, 300)) &&
+             data.primaryCurrency in ['USD', 'SYP'] &&
+             data.numeralStyle in ['LATIN', 'ARABIC'] &&
+             data.profitPercentMode in ['MARKUP_ON_COST', 'MARGIN_ON_SALE'] &&
+             data.archiveAfterDays is int && data.archiveAfterDays >= 30 && data.archiveAfterDays <= 3650 &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data) {
+      return isValidShortStr(data.uid, 1, 128) &&
+             isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.email, 0, 160) &&
+             isValidShortStr(data.displayName, 1, 120) &&
+             data.role in ['admin', 'worker'] &&
+             data.active is bool &&
+             isValidShortStr(data.devicePrefix, 1, 12) &&
+             (!('inviteCode' in data) || isValidShortStr(data.inviteCode, 0, 64)) &&
+             data.canCreateSale is bool &&
+             data.canViewCostPrice is bool &&
+             data.canViewProfit is bool &&
+             data.canEditPrices is bool &&
+             data.canDeleteInvoice is bool &&
+             data.canViewReports is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return isValidShortStr(data.code, 4, 64) &&
+             isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidShortStr(data.devicePrefix, 1, 12) &&
+             data.active is bool &&
+             (!('usedByUid' in data) || isValidShortStr(data.usedByUid, 0, 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.name, 1, 80) &&
+             isValidShortStr(data.iconKey, 1, 40) &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProduct(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.name, 1, 160) &&
+             isValidShortStr(data.categoryId, 1, 128) &&
+             (!('subCategory' in data) || isValidShortStr(data.subCategory, 0, 80)) &&
+             (!('sku' in data) || isValidShortStr(data.sku, 0, 64)) &&
+             (!('barcode' in data) || isValidShortStr(data.barcode, 0, 64)) &&
+             isValidShortStr(data.unit, 1, 40) &&
+             (!('wholesaleUnit' in data) || isValidShortStr(data.wholesaleUnit, 0, 40)) &&
+             (!('unitsPerWholesale' in data) || (data.unitsPerWholesale is number && data.unitsPerWholesale >= 0)) &&
+             data.purchasePrice is number && data.purchasePrice >= 0 &&
+             data.purchaseCurrency in ['USD', 'SYP'] &&
+             data.weightedAvgCostUsd is number && data.weightedAvgCostUsd >= 0 &&
+             data.retailPrice is number && data.retailPrice >= 0 &&
+             data.wholesalePrice is number && data.wholesalePrice >= 0 &&
+             data.saleCurrency in ['USD', 'SYP'] &&
+             data.quantity is number &&
+             data.minStockAlert is number && data.minStockAlert >= 0 &&
+             (!('defaultSupplierId' in data) || isValidShortStr(data.defaultSupplierId, 0, 128)) &&
+             (!('notes' in data) || isValidShortStr(data.notes, 0, 500)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExchangeRate(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             data.rateSypPerUsd is number && data.rateSypPerUsd > 0 &&
+             isValidShortStr(data.rateDate, 8, 20) &&
+             (!('note' in data) || isValidShortStr(data.note, 0, 200)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomer(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.name, 1, 120) &&
+             (!('phone' in data) || isValidShortStr(data.phone, 0, 40)) &&
+             (!('address' in data) || isValidShortStr(data.address, 0, 200)) &&
+             data.creditLimitUsd is number && data.creditLimitUsd >= 0 &&
+             data.balanceUsd is number &&
+             (!('notes' in data) || isValidShortStr(data.notes, 0, 500)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupplier(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.reportViewerUids, 30) &&
+             isValidShortStr(data.name, 1, 120) &&
+             (!('phone' in data) || isValidShortStr(data.phone, 0, 40)) &&
+             (!('address' in data) || isValidShortStr(data.address, 0, 200)) &&
+             data.balanceUsd is number &&
+             (!('notes' in data) || isValidShortStr(data.notes, 0, 500)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoice(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.invoiceNumber, 1, 40) &&
+             data.invoiceType in ['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN'] &&
+             (!('partyId' in data) || isValidShortStr(data.partyId, 0, 128)) &&
+             isValidShortStr(data.partyName, 1, 120) &&
+             data.paymentMethod in ['CASH', 'DEBT', 'PARTIAL'] &&
+             data.currency in ['USD', 'SYP'] &&
+             data.exchangeRateSnapshot is number && data.exchangeRateSnapshot > 0 &&
+             data.subtotalUsd is number &&
+             data.discountUsd is number && data.discountUsd >= 0 &&
+             data.totalUsd is number &&
+             data.paidUsd is number && data.paidUsd >= 0 &&
+             data.remainingUsd is number &&
+             data.totalProfitUsd is number &&
+             data.status in ['ACTIVE', 'CANCELLED'] &&
+             (!('notes' in data) || isValidShortStr(data.notes, 0, 500)) &&
+             (!('deviceName' in data) || isValidShortStr(data.deviceName, 0, 80)) &&
+             isValidShortStr(data.operationId, 1, 128) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidShortStr(data.createdByName, 1, 120) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoiceItem(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.invoiceId, 1, 128) &&
+             isValidShortStr(data.productId, 1, 128) &&
+             isValidShortStr(data.productName, 1, 160) &&
+             isValidShortStr(data.unit, 1, 40) &&
+             data.quantity is number && data.quantity > 0 &&
+             data.unitCostUsdSnapshot is number && data.unitCostUsdSnapshot >= 0 &&
+             data.unitPriceUsdSnapshot is number && data.unitPriceUsdSnapshot >= 0 &&
+             data.discountUsd is number && data.discountUsd >= 0 &&
+             data.lineTotalUsd is number &&
+             data.lineProfitUsd is number &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStockMovement(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             isValidShortStr(data.productId, 1, 128) &&
+             isValidShortStr(data.productName, 1, 160) &&
+             data.movementType in ['PURCHASE', 'SALE', 'RETURN', 'STOCKTAKE', 'ADJUSTMENT'] &&
+             data.quantityDelta is number &&
+             data.unitCostUsd is number && data.unitCostUsd >= 0 &&
+             (!('referenceId' in data) || isValidShortStr(data.referenceId, 0, 128)) &&
+             (!('note' in data) || isValidShortStr(data.note, 0, 300)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidShortStr(data.createdByName, 1, 120) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.memberUids, 30) &&
+             data.partyType in ['CUSTOMER', 'SUPPLIER'] &&
+             isValidShortStr(data.partyId, 1, 128) &&
+             isValidShortStr(data.partyName, 1, 120) &&
+             (!('invoiceId' in data) || isValidShortStr(data.invoiceId, 0, 128)) &&
+             data.amountUsd is number && data.amountUsd > 0 &&
+             data.currency in ['USD', 'SYP'] &&
+             data.exchangeRateSnapshot is number && data.exchangeRateSnapshot > 0 &&
+             (!('note' in data) || isValidShortStr(data.note, 0, 300)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.reportViewerUids, 30) &&
+             isValidShortStr(data.category, 1, 60) &&
+             isValidShortStr(data.title, 1, 160) &&
+             data.amount is number && data.amount > 0 &&
+             data.currency in ['USD', 'SYP'] &&
+             data.exchangeRateSnapshot is number && data.exchangeRateSnapshot > 0 &&
+             data.amountUsd is number && data.amountUsd > 0 &&
+             isValidShortStr(data.expenseDate, 8, 20) &&
+             (!('entryType' in data) || data.entryType in ['EXPENSE', 'OWNER_WITHDRAWAL']) &&
+             (!('note' in data) || isValidShortStr(data.note, 0, 300)) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailySummary(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.reportViewerUids, 30) &&
+             isValidShortStr(data.dateKey, 8, 20) &&
+             data.salesUsd is number &&
+             data.purchasesUsd is number &&
+             data.grossProfitUsd is number &&
+             data.expensesUsd is number &&
+             (!('withdrawalsUsd' in data) || data.withdrawalsUsd is number) &&
+             data.lossesUsd is number &&
+             data.netProfitUsd is number &&
+             data.cashReceivedUsd is number &&
+             data.invoiceCount is int && data.invoiceCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMonthlySummary(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidUidList(data.reportViewerUids, 30) &&
+             isValidShortStr(data.monthKey, 6, 12) &&
+             data.salesUsd is number &&
+             data.purchasesUsd is number &&
+             data.grossProfitUsd is number &&
+             data.expensesUsd is number &&
+             (!('withdrawalsUsd' in data) || data.withdrawalsUsd is number) &&
+             data.lossesUsd is number &&
+             data.netProfitUsd is number &&
+             data.invoiceCount is int && data.invoiceCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.actorUid, 1, 128) &&
+             isValidShortStr(data.actorName, 1, 120) &&
+             isValidShortStr(data.deviceModel, 1, 100) &&
+             isValidShortStr(data.actionType, 1, 60) &&
+             isValidShortStr(data.entityType, 1, 60) &&
+             isValidShortStr(data.entityId, 1, 128) &&
+             isValidShortStr(data.summary, 1, 500) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminBackupConfig(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.updatedByUid, 1, 128) &&
+             isValidShortStr(data.backupAccountEmail, 0, 160) &&
+             isValidShortStr(data.backupFolderId, 0, 160) &&
+             data.autoBackupEnabled is bool &&
+             data.scheduleHour is int && data.scheduleHour >= 0 && data.scheduleHour <= 23 &&
+             data.wifiOnly is bool &&
+             data.retentionCount is int && data.retentionCount >= 5 && data.retentionCount <= 90 &&
+             data.lastBackupAt is int && data.lastBackupAt >= 0 &&
+             data.lastBackupSizeBytes is int && data.lastBackupSizeBytes >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBackupLog(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.actorUid, 1, 128) &&
+             data.operationType in ['BACKUP', 'RESTORE'] &&
+             data.triggerSource in ['MANUAL', 'DAILY_WORK', 'CHANGE_WORK'] &&
+             data.status in ['SUCCESS', 'FAILED'] &&
+             isValidShortStr(data.fileName, 0, 160) &&
+             isValidShortStr(data.driveFileId, 0, 160) &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             isValidShortStr(data.checksumSha256, 0, 128) &&
+             isValidShortStr(data.backupAccountEmail, 0, 160) &&
+             data.formatVersion is int && data.formatVersion >= 1 && data.formatVersion <= 10 &&
+             isValidShortStr(data.summary, 0, 400) &&
+             isValidShortStr(data.errorMessage, 0, 400) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCompressedTextSnapshot(data) {
+      return isValidShortStr(data.storeOwnerUid, 1, 128) &&
+             isValidShortStr(data.fileName, 1, 180) &&
+             data.fileExtension in ['txt', 'json', 'csv', 'log', 'md', 'xml'] &&
+             data.mimeType in ['text/plain', 'application/json', 'text/csv'] &&
+             data.encoding == 'gzip+base64' &&
+             data.sourceType in ['FIRESTORE_COMPRESSED_SYNC', 'TEXT_FILE_UPLOAD'] &&
+             data.rawBytes is int && data.rawBytes >= 1 && data.rawBytes <= 10485760 &&
+             data.compressedBytes is int && data.compressedBytes >= 1 && data.compressedBytes <= 900000 &&
+             data.compressionRatioPercent is int && data.compressionRatioPercent >= 0 && data.compressionRatioPercent <= 100 &&
+             data.recordCount is int && data.recordCount >= 0 &&
+             isValidShortStr(data.checksumSha256, 32, 128) &&
+             isValidShortStr(data.payloadText, 1, 850000) &&
+             isValidShortStr(data.createdBy, 1, 128) &&
+             isValidShortStr(data.createdByName, 1, 120) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /stores/{storeId} {
+      allow get: if isSignedIn() && isValidId(storeId) && (isAdmin(storeId) || isActiveMember(storeId));
+      allow list: if isSignedIn() && (
+        isBootstrapAdmin() || existing().ownerUid == request.auth.uid || request.auth.uid in existing().memberUids
+      );
+      allow create: if isSignedIn() && isValidId(storeId) &&
+                       isBootstrapAdmin() &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerUid', 'storeName', 'ownerName', 'primaryCurrency', 'numeralStyle', 'profitPercentMode', 'archiveAfterDays', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'storeName', 'ownerName', 'phone', 'address', 'receiptFooter', 'primaryCurrency', 'numeralStyle', 'profitPercentMode', 'archiveAfterDays', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidStore(incoming());
+      allow update: if isSignedIn() && isValidId(storeId) &&
+                       isValidStore(incoming()) &&
+                       isAdmin(storeId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(memberUid) && (isAdmin(storeId) || request.auth.uid == memberUid);
+        allow list: if isSignedIn() && isAdmin(storeId);
+
+        allow create: if isSignedIn() && isValidId(memberUid) &&
+                         isValidMember(incoming()) &&
+                         incoming().keys().hasAll(['uid', 'storeOwnerUid', 'email', 'displayName', 'role', 'active', 'devicePrefix', 'canCreateSale', 'canViewCostPrice', 'canViewProfit', 'canEditPrices', 'canDeleteInvoice', 'canViewReports', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'storeOwnerUid', 'email', 'displayName', 'role', 'active', 'devicePrefix', 'inviteCode', 'canCreateSale', 'canViewCostPrice', 'canViewProfit', 'canEditPrices', 'canDeleteInvoice', 'canViewReports', 'createdAt', 'updatedAt']) && (
+                           // Admin creating self or worker
+                           (isAdmin(storeId) && (memberUid != request.auth.uid ? incoming().role == 'worker' : incoming().role == 'admin')) ||
+                           // Worker self-onboarding strictly via active invite code — NEVER admin, NO elevated permissions
+                           (
+                             request.auth.uid == memberUid &&
+                             incoming().uid == request.auth.uid &&
+                             incoming().role == 'worker' &&
+                             incoming().active == true &&
+                             incoming().canCreateSale == true &&
+                             incoming().canViewCostPrice == false &&
+                             incoming().canViewProfit == false &&
+                             incoming().canEditPrices == false &&
+                             incoming().canDeleteInvoice == false &&
+                             incoming().canViewReports == false &&
+                             'inviteCode' in incoming() &&
+                             isValidId(incoming().inviteCode) &&
+                             exists(/databases/$(database)/documents/stores/$(storeId)/invites/$(incoming().inviteCode)) &&
+                             get(/databases/$(database)/documents/stores/$(storeId)/invites/$(incoming().inviteCode)).data.active == true
+                           )
+                         );
+
+        allow update: if isSignedIn() && isValidId(memberUid) &&
+                         isValidMember(incoming()) &&
+                         isAdmin(storeId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().storeOwnerUid == existing().storeOwnerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (memberUid == request.auth.uid ? incoming().role == 'admin' : incoming().role == 'worker');
+
+        allow delete: if isSignedIn() && isValidId(memberUid) && isAdmin(storeId) && memberUid != request.auth.uid;
+      }
+
+      match /invites/{inviteCode} {
+        allow get: if isSignedIn() && isValidId(inviteCode);
+        allow list: if isSignedIn() && isAdmin(storeId);
+        allow create: if isSignedIn() && isValidId(inviteCode) &&
+                         isAdmin(storeId) &&
+                         isValidInvite(incoming()) &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().keys().hasAll(['code', 'storeOwnerUid', 'createdBy', 'devicePrefix', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['code', 'storeOwnerUid', 'createdBy', 'devicePrefix', 'active', 'usedByUid', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(inviteCode) &&
+                         isValidInvite(incoming()) &&
+                         incoming().code == existing().code &&
+                         incoming().storeOwnerUid == existing().storeOwnerUid &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt && (
+                           isAdmin(storeId) ||
+                           (existing().active == true && incoming().active == false && incoming().usedByUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'usedByUid', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(inviteCode) && isAdmin(storeId);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isSignedIn() && isValidId(categoryId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(categoryId) && isAdmin(storeId) && isValidCategory(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(categoryId) && isValidCategory(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(categoryId) && isAdmin(storeId);
+      }
+
+      match /products/{productId} {
+        allow get: if isSignedIn() && isValidId(productId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(productId) && isAdmin(storeId) && isValidProduct(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(productId) &&
+                         isValidProduct(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().storeOwnerUid == existing().storeOwnerUid && (
+                           isAdmin(storeId) ||
+                           (hasPermission(storeId, 'canEditPrices') && incoming().diff(existing()).affectedKeys().hasOnly(['retailPrice', 'wholesalePrice', 'saleCurrency', 'quantity', 'updatedAt'])) ||
+                           (hasPermission(storeId, 'canCreateSale') && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(productId) && isAdmin(storeId);
+      }
+
+      match /exchange_rates/{rateId} {
+        allow get: if isSignedIn() && isValidId(rateId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(rateId) && isAdmin(storeId) && isValidExchangeRate(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(rateId) && isValidExchangeRate(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(rateId) && isAdmin(storeId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isSignedIn() && isValidId(customerId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(customerId) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && isValidCustomer(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(customerId) &&
+                         isValidCustomer(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().storeOwnerUid == existing().storeOwnerUid && (
+                           isAdmin(storeId) ||
+                           (hasPermission(storeId, 'canCreateSale') && incoming().diff(existing()).affectedKeys().hasOnly(['balanceUsd', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(customerId) && isAdmin(storeId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isSignedIn() && isValidId(supplierId) && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow list: if isSignedIn() && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow create: if isSignedIn() && isValidId(supplierId) && isAdmin(storeId) && isValidSupplier(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(supplierId) && isValidSupplier(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(supplierId) && isAdmin(storeId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isSignedIn() && isValidId(invoiceId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(invoiceId) &&
+                         isValidInvoice(incoming()) &&
+                         incoming().createdBy == request.auth.uid && (
+                           isAdmin(storeId) ||
+                           (hasPermission(storeId, 'canCreateSale') && incoming().invoiceType in ['SALE', 'SALE_RETURN'])
+                         );
+        allow update: if isSignedIn() && isValidId(invoiceId) &&
+                         isValidInvoice(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().storeOwnerUid == existing().storeOwnerUid && (
+                           isAdmin(storeId) ||
+                           (hasPermission(storeId, 'canDeleteInvoice') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deleted', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(invoiceId) && isAdmin(storeId);
+      }
+
+      match /invoice_items/{itemId} {
+        allow get: if isSignedIn() && isValidId(itemId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(itemId) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && isValidInvoiceItem(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(itemId) && isValidInvoiceItem(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(itemId) && isAdmin(storeId);
+      }
+
+      match /stock_movements/{movementId} {
+        allow get: if isSignedIn() && isValidId(movementId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(movementId) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && isValidStockMovement(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(movementId) && isAdmin(storeId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isSignedIn() && isValidId(paymentId) && (isAdmin(storeId) || isActiveMember(storeId));
+        allow list: if isSignedIn() && (isAdmin(storeId) || isActiveMember(storeId));
+        allow create: if isSignedIn() && isValidId(paymentId) &&
+                         isValidPayment(incoming()) &&
+                         incoming().createdBy == request.auth.uid && (
+                           isAdmin(storeId) ||
+                           (hasPermission(storeId, 'canCreateSale') && incoming().partyType == 'CUSTOMER')
+                         );
+        allow update: if isSignedIn() && isValidId(paymentId) && isValidPayment(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(paymentId) && isAdmin(storeId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isSignedIn() && isValidId(expenseId) && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow list: if isSignedIn() && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow create: if isSignedIn() && isValidId(expenseId) && isAdmin(storeId) && isValidExpense(incoming()) && incoming().createdBy == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(expenseId) && isValidExpense(incoming()) && isAdmin(storeId) && incoming().createdAt == existing().createdAt && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(expenseId) && isAdmin(storeId);
+      }
+
+      match /daily_summaries/{dateKey} {
+        allow get: if isSignedIn() && isValidId(dateKey) && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow list: if isSignedIn() && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow create: if isSignedIn() && isValidId(dateKey) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && isValidDailySummary(incoming());
+        allow update: if isSignedIn() && isValidId(dateKey) && isValidDailySummary(incoming()) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(dateKey) && isAdmin(storeId);
+      }
+
+      match /monthly_summaries/{monthKey} {
+        allow get: if isSignedIn() && isValidId(monthKey) && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow list: if isSignedIn() && (isAdmin(storeId) || hasPermission(storeId, 'canViewReports'));
+        allow create: if isSignedIn() && isValidId(monthKey) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && isValidMonthlySummary(incoming());
+        allow update: if isSignedIn() && isValidId(monthKey) && isValidMonthlySummary(incoming()) && (isAdmin(storeId) || hasPermission(storeId, 'canCreateSale')) && incoming().storeOwnerUid == existing().storeOwnerUid;
+        allow delete: if isSignedIn() && isValidId(monthKey) && isAdmin(storeId);
+      }
+
+      match /audit_logs/{logId} {
+        allow get: if isSignedIn() && isValidId(logId) && isAdmin(storeId);
+        allow list: if isSignedIn() && isAdmin(storeId);
+        allow create: if isSignedIn() && isValidId(logId) && (isAdmin(storeId) || isActiveMember(storeId)) && isValidAuditLog(incoming()) && incoming().actorUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /admin_config/{configId} {
+        allow get, list: if isSignedIn() && isAdmin(storeId);
+        allow create, update: if isSignedIn() &&
+                                 isValidId(configId) &&
+                                 configId == 'backup' &&
+                                 isAdmin(storeId) &&
+                                 isValidAdminBackupConfig(incoming()) &&
+                                 incoming().updatedByUid == request.auth.uid;
+        allow delete: if false;
+      }
+
+      match /backup_logs/{logId} {
+        allow get, list: if isSignedIn() && isAdmin(storeId);
+        allow create: if isSignedIn() &&
+                         isValidId(logId) &&
+                         isAdmin(storeId) &&
+                         isValidBackupLog(incoming()) &&
+                         incoming().actorUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      match /compressed_snapshots/{snapshotId} {
+        allow get, list: if isSignedIn() && isAdmin(storeId);
+        allow create: if isSignedIn() &&
+                         isValidId(snapshotId) &&
+                         isAdmin(storeId) &&
+                         isValidCompressedTextSnapshot(incoming()) &&
+                         incoming().createdBy == request.auth.uid;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(snapshotId) && isAdmin(storeId);
+      }
+    }
+  }
+}

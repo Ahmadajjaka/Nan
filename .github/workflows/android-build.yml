@@ -1,0 +1,127 @@
+name: Android Build & Signing Verification
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-verify-signing:
+    name: Build APK & Verify SHA-1 / SHA-256
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle (9.3.1)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Restore debug.keystore from debug.keystore.base64 (without modifying key)
+        run: |
+          if [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored existing debug.keystore from debug.keystore.base64"
+          elif [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore in workspace"
+          else
+            echo "::error::Missing debug.keystore and debug.keystore.base64. Refusing to generate a new keystore."
+            exit 1
+          fi
+
+      - name: Check optional release keystore secrets
+        id: release_check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "has_release=true" >> "$GITHUB_OUTPUT"
+            echo "Release keystore restored from GitHub Secrets (my-upload-key.jks)."
+          else
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+            echo "No release keystore secrets configured (KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD). Skipping release APK build."
+          fi
+
+      - name: Run Gradle signingReport
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle :app:signingReport --no-daemon --no-configuration-cache
+
+      - name: Build Debug APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+
+      - name: Print actual Debug APK signing certificate (SHA-1 & SHA-256)
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          echo "=== Actual Debug APK Signing Certificate ($DEBUG_APK) ==="
+          "$APKSIGNER" verify --print-certs "$DEBUG_APK" | tee debug_certs.txt
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Debug APK Certificate (\`com.aistudio.almamohardware.k7m2xp\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat debug_certs.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Release APK (when release keystore secrets are provided)
+        if: steps.release_check.outputs.has_release == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleRelease --no-daemon
+
+      - name: Print actual Release APK & Keystore certificates (SHA-1 & SHA-256)
+        if: steps.release_check.outputs.has_release == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "=== Actual Release APK Signing Certificate ($RELEASE_APK) ==="
+          "$APKSIGNER" verify --print-certs "$RELEASE_APK" | tee release_certs.txt
+          echo "=== Keystore Verification (my-upload-key.jks, alias: upload) ==="
+          keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload | grep -E 'Alias name|SHA1:|SHA256:'
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Release APK Certificate (\`com.aistudio.almamohardware.k7m2xp\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat release_certs.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: |
+          rm -f my-upload-key.jks
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mamo-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Release APK artifact
+        if: steps.release_check.outputs.has_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mamo-release-apk
+          path: app/build/outputs/apk/release/*.apk

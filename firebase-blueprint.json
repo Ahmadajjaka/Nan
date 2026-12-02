@@ -1,0 +1,492 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "Root store configuration and settings owned by the single admin",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase UID of the single store owner/admin" },
+        "storeName": { "type": "string", "description": "Store display name" },
+        "ownerName": { "type": "string", "description": "Owner display name" },
+        "phone": { "type": "string", "description": "Store phone number" },
+        "address": { "type": "string", "description": "Store street address" },
+        "receiptFooter": { "type": "string", "description": "Footer text printed on invoices" },
+        "primaryCurrency": { "type": "string", "enum": ["USD", "SYP"], "description": "Primary display currency" },
+        "numeralStyle": { "type": "string", "enum": ["LATIN", "ARABIC"], "description": "Number display format" },
+        "profitPercentMode": { "type": "string", "enum": ["MARKUP_ON_COST", "MARGIN_ON_SALE"], "description": "Default profit percentage calculation" },
+        "archiveAfterDays": { "type": "integer", "description": "Age threshold in days for invoice archiving" },
+        "memberUids": { "type": "array", "description": "Bounded list of active member UIDs for rule-aligned queries" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["ownerUid", "storeName", "ownerName", "primaryCurrency", "numeralStyle", "profitPercentMode", "archiveAfterDays", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Store user role and granular permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "storeOwnerUid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "worker"] },
+        "active": { "type": "boolean" },
+        "devicePrefix": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "canCreateSale": { "type": "boolean" },
+        "canViewCostPrice": { "type": "boolean" },
+        "canViewProfit": { "type": "boolean" },
+        "canEditPrices": { "type": "boolean" },
+        "canDeleteInvoice": { "type": "boolean" },
+        "canViewReports": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "storeOwnerUid", "email", "displayName", "role", "active", "devicePrefix", "canCreateSale", "canViewCostPrice", "canViewProfit", "canEditPrices", "canDeleteInvoice", "canViewReports", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Worker invitation code created by admin",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "storeOwnerUid": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "devicePrefix": { "type": "string" },
+        "active": { "type": "boolean" },
+        "usedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "storeOwnerUid", "createdBy", "devicePrefix", "active", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Hardware product category",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "name", "iconKey", "sortOrder", "createdBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory item with dual currency pricing and weighted average cost",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "subCategory": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "unit": { "type": "string" },
+        "wholesaleUnit": { "type": "string" },
+        "unitsPerWholesale": { "type": "number" },
+        "purchasePrice": { "type": "number" },
+        "purchaseCurrency": { "type": "string", "enum": ["USD", "SYP"] },
+        "weightedAvgCostUsd": { "type": "number" },
+        "retailPrice": { "type": "number" },
+        "wholesalePrice": { "type": "number" },
+        "saleCurrency": { "type": "string", "enum": ["USD", "SYP"] },
+        "quantity": { "type": "number" },
+        "minStockAlert": { "type": "number" },
+        "defaultSupplierId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "name", "categoryId", "unit", "purchasePrice", "purchaseCurrency", "weightedAvgCostUsd", "retailPrice", "wholesalePrice", "saleCurrency", "quantity", "minStockAlert", "createdBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "ExchangeRate": {
+      "title": "ExchangeRate",
+      "description": "Daily USD to SYP exchange rate history",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "rateSypPerUsd": { "type": "number" },
+        "rateDate": { "type": "string" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "rateSypPerUsd", "rateDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Store customer and debt balance",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "creditLimitUsd": { "type": "number" },
+        "balanceUsd": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "name", "creditLimitUsd", "balanceUsd", "createdBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Store supplier and payable balance",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "reportViewerUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "balanceUsd": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "reportViewerUids", "name", "balanceUsd", "createdBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Sale, purchase, or return invoice with immutable exchange rate snapshot",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "invoiceNumber": { "type": "string" },
+        "invoiceType": { "type": "string", "enum": ["SALE", "PURCHASE", "SALE_RETURN", "PURCHASE_RETURN"] },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "DEBT", "PARTIAL"] },
+        "currency": { "type": "string", "enum": ["USD", "SYP"] },
+        "exchangeRateSnapshot": { "type": "number" },
+        "subtotalUsd": { "type": "number" },
+        "discountUsd": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "paidUsd": { "type": "number" },
+        "remainingUsd": { "type": "number" },
+        "totalProfitUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CANCELLED"] },
+        "notes": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "operationId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "invoiceNumber", "invoiceType", "partyName", "paymentMethod", "currency", "exchangeRateSnapshot", "subtotalUsd", "discountUsd", "totalUsd", "paidUsd", "remainingUsd", "totalProfitUsd", "status", "operationId", "createdBy", "createdByName", "deleted", "createdAt", "updatedAt"]
+    },
+    "InvoiceItem": {
+      "title": "InvoiceItem",
+      "description": "Line item snapshot inside an invoice",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "invoiceId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitCostUsdSnapshot": { "type": "number" },
+        "unitPriceUsdSnapshot": { "type": "number" },
+        "discountUsd": { "type": "number" },
+        "lineTotalUsd": { "type": "number" },
+        "lineProfitUsd": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "invoiceId", "productId", "productName", "unit", "quantity", "unitCostUsdSnapshot", "unitPriceUsdSnapshot", "discountUsd", "lineTotalUsd", "lineProfitUsd", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Audit trail of product stock quantity changes",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["PURCHASE", "SALE", "RETURN", "STOCKTAKE", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "number" },
+        "unitCostUsd": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "productId", "productName", "movementType", "quantityDelta", "unitCostUsd", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Debt settlement payment for customer or supplier",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "amountUsd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "SYP"] },
+        "exchangeRateSnapshot": { "type": "number" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "memberUids", "partyType", "partyId", "partyName", "amountUsd", "currency", "exchangeRateSnapshot", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Store operating expense or owner personal withdrawal",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "reportViewerUids": { "type": "array" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "SYP"] },
+        "exchangeRateSnapshot": { "type": "number" },
+        "amountUsd": { "type": "number" },
+        "expenseDate": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["EXPENSE", "OWNER_WITHDRAWAL"] },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "reportViewerUids", "category", "title", "amount", "currency", "exchangeRateSnapshot", "amountUsd", "expenseDate", "createdBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "DailySummary": {
+      "title": "DailySummary",
+      "description": "Aggregated daily totals to minimize Firestore reads",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "reportViewerUids": { "type": "array" },
+        "dateKey": { "type": "string" },
+        "salesUsd": { "type": "number" },
+        "purchasesUsd": { "type": "number" },
+        "grossProfitUsd": { "type": "number" },
+        "expensesUsd": { "type": "number" },
+        "withdrawalsUsd": { "type": "number" },
+        "lossesUsd": { "type": "number" },
+        "netProfitUsd": { "type": "number" },
+        "cashReceivedUsd": { "type": "number" },
+        "invoiceCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "reportViewerUids", "dateKey", "salesUsd", "purchasesUsd", "grossProfitUsd", "expensesUsd", "lossesUsd", "netProfitUsd", "cashReceivedUsd", "invoiceCount", "createdAt", "updatedAt"]
+    },
+    "MonthlySummary": {
+      "title": "MonthlySummary",
+      "description": "Aggregated monthly totals to minimize Firestore reads",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "reportViewerUids": { "type": "array" },
+        "monthKey": { "type": "string" },
+        "salesUsd": { "type": "number" },
+        "purchasesUsd": { "type": "number" },
+        "grossProfitUsd": { "type": "number" },
+        "expensesUsd": { "type": "number" },
+        "withdrawalsUsd": { "type": "number" },
+        "lossesUsd": { "type": "number" },
+        "netProfitUsd": { "type": "number" },
+        "invoiceCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "reportViewerUids", "monthKey", "salesUsd", "purchasesUsd", "grossProfitUsd", "expensesUsd", "lossesUsd", "netProfitUsd", "invoiceCount", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable activity and security audit trail",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "actionType": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "actorUid", "actorName", "deviceModel", "actionType", "entityType", "entityId", "summary", "createdAt", "updatedAt"]
+    },
+    "AdminBackupConfig": {
+      "title": "AdminBackupConfig",
+      "description": "Admin-only non-secret Google Drive backup schedule and secondary account metadata",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "backupAccountEmail": { "type": "string" },
+        "backupFolderId": { "type": "string" },
+        "autoBackupEnabled": { "type": "boolean" },
+        "scheduleHour": { "type": "integer" },
+        "wifiOnly": { "type": "boolean" },
+        "retentionCount": { "type": "integer" },
+        "lastBackupAt": { "type": "integer" },
+        "lastBackupSizeBytes": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "updatedByUid", "backupAccountEmail", "backupFolderId", "autoBackupEnabled", "scheduleHour", "wifiOnly", "retentionCount", "lastBackupAt", "lastBackupSizeBytes", "updatedAt"]
+    },
+    "BackupLog": {
+      "title": "BackupLog",
+      "description": "Admin-only log of encrypted Google Drive backup and atomic restore operations",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "operationType": { "type": "string", "enum": ["BACKUP", "RESTORE"] },
+        "triggerSource": { "type": "string", "enum": ["MANUAL", "DAILY_WORK", "CHANGE_WORK"] },
+        "status": { "type": "string", "enum": ["SUCCESS", "FAILED"] },
+        "fileName": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "checksumSha256": { "type": "string" },
+        "backupAccountEmail": { "type": "string" },
+        "formatVersion": { "type": "integer" },
+        "summary": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "actorUid", "operationType", "triggerSource", "status", "fileName", "driveFileId", "sizeBytes", "checksumSha256", "backupAccountEmail", "formatVersion", "summary", "errorMessage", "createdAt"]
+    },
+    "CompressedTextSnapshot": {
+      "title": "CompressedTextSnapshot",
+      "description": "GZIP+Base64 compressed text-only store snapshot or uploaded text file (images and PDFs prohibited)",
+      "type": "object",
+      "properties": {
+        "storeOwnerUid": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileExtension": { "type": "string", "enum": ["txt", "json", "csv", "log", "md", "xml"] },
+        "mimeType": { "type": "string", "enum": ["text/plain", "application/json", "text/csv"] },
+        "encoding": { "type": "string", "enum": ["gzip+base64"] },
+        "sourceType": { "type": "string", "enum": ["FIRESTORE_COMPRESSED_SYNC", "TEXT_FILE_UPLOAD"] },
+        "rawBytes": { "type": "integer" },
+        "compressedBytes": { "type": "integer" },
+        "compressionRatioPercent": { "type": "integer" },
+        "recordCount": { "type": "integer" },
+        "checksumSha256": { "type": "string" },
+        "payloadText": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeOwnerUid", "fileName", "fileExtension", "mimeType", "encoding", "sourceType", "rawBytes", "compressedBytes", "compressionRatioPercent", "recordCount", "checksumSha256", "payloadText", "createdBy", "createdByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Main store settings and owner anchor"
+    },
+    "/stores/{storeId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Store admin and worker accounts with granular permissions"
+    },
+    "/stores/{storeId}/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Single-use worker invite codes"
+    },
+    "/stores/{storeId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Store product categories"
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Hardware store inventory products"
+    },
+    "/stores/{storeId}/exchange_rates/{rateId}": {
+      "schema": { "$ref": "#/entities/ExchangeRate" },
+      "description": "Daily USD/SYP exchange rates"
+    },
+    "/stores/{storeId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer directory and credit tracking"
+    },
+    "/stores/{storeId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory and payables"
+    },
+    "/stores/{storeId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Sales, purchase, and return invoices"
+    },
+    "/stores/{storeId}/invoice_items/{itemId}": {
+      "schema": { "$ref": "#/entities/InvoiceItem" },
+      "description": "Line items for each invoice"
+    },
+    "/stores/{storeId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock quantity movement log"
+    },
+    "/stores/{storeId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Debt payments"
+    },
+    "/stores/{storeId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operating expenses and owner withdrawals"
+    },
+    "/stores/{storeId}/daily_summaries/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailySummary" },
+      "description": "Daily aggregated metrics"
+    },
+    "/stores/{storeId}/monthly_summaries/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlySummary" },
+      "description": "Monthly aggregated metrics"
+    },
+    "/stores/{storeId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries"
+    },
+    "/stores/{storeId}/admin_config/{configId}": {
+      "schema": { "$ref": "#/entities/AdminBackupConfig" },
+      "description": "Admin-only non-secret backup configuration metadata"
+    },
+    "/stores/{storeId}/backup_logs/{logId}": {
+      "schema": { "$ref": "#/entities/BackupLog" },
+      "description": "Admin-only encrypted backup & restore operation log"
+    },
+    "/stores/{storeId}/compressed_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/CompressedTextSnapshot" },
+      "description": "Admin-only GZIP-compressed text snapshots and text-only uploads"
+    }
+  }
+}
