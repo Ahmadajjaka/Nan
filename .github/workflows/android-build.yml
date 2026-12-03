@@ -1,67 +1,84 @@
 
-name: Android Build & Signing Verification
+name: Android Build + Auto Generate Gradle Wrapper + SHA
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
-  build-and-verify-signing:
-    name: Build APK & Verify SHA-1 / SHA-256
+  build:
+    name: Generate Wrapper, Build APK and SHA
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          packages: platform-tools
-          accept-android-sdk-licenses: true
+          gradle-version: '9.3.1'
 
-      # Restore the same debug key on future builds
-      - name: Restore Debug Keystore Cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: nan-debug-keystore-v1
-
-      - name: Restore or Generate Debug Keystore
-        shell: bash
+      - name: Check Project Files
         run: |
-          set -e
+          echo "Project root:"
+          pwd
+          echo "Root files:"
+          ls -la
+          echo "Gradle wrapper directory:"
+          ls -la gradle/wrapper || true
+
+      - name: Generate Missing Gradle Wrapper
+        run: |
+          if [ ! -f "./gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "Gradle Wrapper is missing. Generating it..."
+            gradle wrapper --gradle-version 9.3.1 --distribution-type bin
+          else
+            echo "Gradle Wrapper already exists."
+          fi
+
+          chmod +x ./gradlew
+
+          echo "Wrapper files:"
+          ls -la ./gradlew
+          ls -la gradle/wrapper/
+
+      - name: Verify Gradle Wrapper
+        run: |
+          ./gradlew --version
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Debug APK
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Locate APK
+        run: |
+          find app/build/outputs/apk -name "*.apk" -type f
+
+      - name: Generate Debug Keystore if Missing
+        run: |
           mkdir -p "$HOME/.android"
 
-          if [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > "$HOME/.android/debug.keystore"
-            echo "Restored key from repository Base64 file."
-
-          elif [ -f "debug.keystore" ]; then
-            cp debug.keystore "$HOME/.android/debug.keystore"
-            echo "Restored key from repository."
-
-          elif [ -f "$HOME/.android/debug.keystore" ]; then
-            echo "Using cached debug keystore."
-
-          else
-            echo "Generating a new debug keystore."
-            keytool -genkeypair -v \
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair \
+              -v \
               -keystore "$HOME/.android/debug.keystore" \
-              -storetype JKS \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
@@ -71,113 +88,42 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          echo "===== DEBUG KEY SHA FINGERPRINTS ====="
+      - name: Print Debug SHA Fingerprints
+        run: |
           keytool -list -v \
             -keystore "$HOME/.android/debug.keystore" \
             -storepass android \
-            -alias androiddebugkey | grep -E 'SHA1:|SHA256:'
+            -alias androiddebugkey
 
-      - name: Check Release Keystore Secrets
-        id: release_check
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Verify APK Signature
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && \
-             [ -n "$STORE_PASSWORD" ] && \
-             [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            echo "has_release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_release=false" >> "$GITHUB_OUTPUT"
-            echo "Release build skipped: secrets not configured."
+          APK=$(find app/build/outputs/apk/debug -name "*.apk" -type f | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "APK not found"
+            exit 1
           fi
 
-      - name: Build Debug APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          echo "APK: $APK"
 
-      - name: Verify Debug APK and Print SHA
-        shell: bash
-        run: |
-          set -e
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
 
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
-            -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-          test -f "$APK"
-          test -n "$APKSIGNER"
-
-          echo "===== ACTUAL APK CERTIFICATE ====="
-          "$APKSIGNER" verify --print-certs "$APK" | tee debug_certs.txt
-
-          {
-            echo "## Nan Debug APK fingerprints"
-            echo '```text'
-            cat debug_certs.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Build Release APK
-        if: steps.release_check.outputs.has_release == 'true'
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          ./gradlew :app:assembleRelease --no-daemon
-
-      - name: Verify Release APK
-        if: steps.release_check.outputs.has_release == 'true'
-        shell: bash
-        run: |
-          set -e
-
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
-            -name apksigner | sort -V | tail -n 1)
-
-          RELEASE_APK=$(find app/build/outputs/apk/release \
-            -name "*.apk" | head -n 1)
-
-          test -n "$RELEASE_APK"
-
-          echo "===== RELEASE APK CERTIFICATE ====="
-          "$APKSIGNER" verify --print-certs "$RELEASE_APK" |
-            tee release_certs.txt
-
-          {
-            echo "## Nan Release APK fingerprints"
-            echo '```text'
-            cat release_certs.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Debug APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Nan-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Nan-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Upload Debug Keystore Backup
+      - name: Upload Gradle Wrapper Files
         uses: actions/upload-artifact@v4
         with:
-          name: Nan-debug-keystore-backup
-          path: ~/.android/debug.keystore
-          if-no-files-found: error
-
-      - name: Upload Release APK
-        if: steps.release_check.outputs.has_release == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nan-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-
-      - name: Clean temporary release keystore
-        if: always()
-        run: rm -f my-upload-key.jks
+          name: Nan-Gradle-Wrapper
+          path: |
+            gradlew
+            gradlew.bat
+            gradle/wrapper/gradle-wrapper.jar
+            gradle/wrapper/gradle-wrapper.properties
+          if-no-files-found: warn
