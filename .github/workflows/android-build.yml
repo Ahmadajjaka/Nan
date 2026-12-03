@@ -1,5 +1,4 @@
-
-name: Android Build + Auto Generate Gradle Wrapper + SHA
+name: Android Build + Permanent Debug Keystore + SHA
 
 on:
   workflow_dispatch:
@@ -13,9 +12,12 @@ permissions:
 
 jobs:
   build:
-    name: Generate Wrapper, Build APK and SHA
+    name: Build APK, Verify Firebase and Print SHA
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
+    env:
+      DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
 
     steps:
       - name: Checkout Repository
@@ -35,48 +37,80 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Check Project Files
+      - name: Verify Firebase Configuration
         run: |
-          echo "Project root:"
-          pwd
-          echo "Root files:"
-          ls -la
-          echo "Gradle wrapper directory:"
-          ls -la gradle/wrapper || true
+          test -f app/google-services.json || {
+            echo "::error::Missing app/google-services.json"
+            exit 1
+          }
+          python3 - <<'PY'
+          import json
+          path = "app/google-services.json"
+          with open(path, encoding="utf-8") as f:
+              data = json.load(f)
+          expected = "com.aistudio.almamohardware.k7m2xp"
+          clients = data.get("client", [])
+          matches = [
+              c for c in clients
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected
+          ]
+          if not matches:
+              raise SystemExit("Firebase JSON does not contain the expected Android package: " + expected)
+          web_clients = [
+              o.get("client_id")
+              for c in matches
+              for o in c.get("oauth_client", [])
+              if o.get("client_type") == 3
+          ]
+          if not web_clients:
+              raise SystemExit("No Web OAuth client (client_type 3) found for the expected Android app.")
+          print("Firebase JSON verified.")
+          print("Expected Android package found.")
+          print("Web OAuth client found.")
+          PY
 
       - name: Generate Missing Gradle Wrapper
         run: |
           if [ ! -f "./gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             echo "Gradle Wrapper is missing. Generating it..."
             gradle wrapper --gradle-version 9.3.1 --distribution-type bin
+          fi
+          chmod +x ./gradlew
+          test -f gradle/wrapper/gradle-wrapper.properties
+          test -f gradle/wrapper/gradle-wrapper.jar
+
+      - name: Restore or Create Permanent Debug Keystore
+        id: keystore
+        run: |
+          set -euo pipefail
+          KEYSTORE="$GITHUB_WORKSPACE/debug.keystore"
+
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "Restored the permanent Debug keystore from GitHub Secret."
           else
-            echo "Gradle Wrapper already exists."
+            echo "No DEBUG_KEYSTORE_BASE64 secret found. Creating the first permanent Debug keystore."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+
+            base64 -w 0 "$KEYSTORE" > "$GITHUB_WORKSPACE/debug-keystore-base64.txt"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::First-time setup: download the Nan-Debug-Keystore-Setup artifact and save its text as the DEBUG_KEYSTORE_BASE64 GitHub Actions secret."
           fi
 
-          chmod +x ./gradlew
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey >/dev/null
+          chmod 600 "$KEYSTORE"
 
-          echo "Wrapper files:"
-          ls -la ./gradlew
-          ls -la gradle/wrapper/
-
-      - name: Verify Gradle Wrapper
-        run: |
-          ./gradlew --version
-
-      - name: Generate Debug Keystore
-        run: |
-          keytool -genkeypair \
-            -v \
-            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Print Debug SHA Fingerprints
+      - name: Print Permanent Debug SHA-1 and SHA-256
         run: |
           keytool -list -v \
             -keystore "$GITHUB_WORKSPACE/debug.keystore" \
@@ -87,31 +121,32 @@ jobs:
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Locate APK
-        run: |
-          find app/build/outputs/apk -name "*.apk" -type f
-
       - name: Verify APK Signature
         run: |
           APK=$(find app/build/outputs/apk/debug -name "*.apk" -type f | head -n 1)
-
           if [ -z "$APK" ]; then
-            echo "APK not found"
+            echo "::error::APK not found"
             exit 1
           fi
-
-          echo "APK: $APK"
-
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Nan-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload First-Time Keystore Setup File
+        if: steps.keystore.outputs.created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nan-Debug-Keystore-Setup
+          path: debug-keystore-base64.txt
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Gradle Wrapper Files
         uses: actions/upload-artifact@v4
@@ -123,3 +158,4 @@ jobs:
             gradle/wrapper/gradle-wrapper.jar
             gradle/wrapper/gradle-wrapper.properties
           if-no-files-found: warn
+          retention-days: 14
