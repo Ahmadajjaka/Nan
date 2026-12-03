@@ -27,32 +27,55 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # إصلاح مشكلة الحزمة القديمة tools
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
           accept-android-sdk-licenses: true
 
-      - name: Restore existing Debug Keystore
+      # Restore the same debug key on future builds
+      - name: Restore Debug Keystore Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nan-debug-keystore-v1
+
+      - name: Restore or Generate Debug Keystore
         shell: bash
         run: |
           set -e
+          mkdir -p "$HOME/.android"
 
           if [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Restored existing Debug Keystore."
+            base64 -d debug.keystore.base64 > "$HOME/.android/debug.keystore"
+            echo "Restored key from repository Base64 file."
+
           elif [ -f "debug.keystore" ]; then
-            echo "Using existing Debug Keystore."
+            cp debug.keystore "$HOME/.android/debug.keystore"
+            echo "Restored key from repository."
+
+          elif [ -f "$HOME/.android/debug.keystore" ]; then
+            echo "Using cached debug keystore."
+
           else
-            echo "::error::Missing debug.keystore or debug.keystore.base64"
-            echo "No new key will be generated."
-            exit 1
+            echo "Generating a new debug keystore."
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storetype JKS \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          keytool -list -keystore debug.keystore \
+          echo "===== DEBUG KEY SHA FINGERPRINTS ====="
+          keytool -list -v \
+            -keystore "$HOME/.android/debug.keystore" \
             -storepass android \
-            -alias androiddebugkey
+            -alias androiddebugkey | grep -E 'SHA1:|SHA256:'
 
       - name: Check Release Keystore Secrets
         id: release_check
@@ -62,17 +85,14 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] &&
-             [ -n "$STORE_PASSWORD" ] &&
+          if [ -n "$KEYSTORE_BASE64" ] && \
+             [ -n "$STORE_PASSWORD" ] && \
              [ -n "$KEY_PASSWORD" ]; then
-
             echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             echo "has_release=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing key restored."
-
           else
             echo "has_release=false" >> "$GITHUB_OUTPUT"
-            echo "Release secrets missing. Release build will be skipped."
+            echo "Release build skipped: secrets not configured."
           fi
 
       - name: Build Debug APK
@@ -80,7 +100,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Verify Debug APK and print SHA fingerprints
+      - name: Verify Debug APK and Print SHA
         shell: bash
         run: |
           set -e
@@ -89,32 +109,18 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
             -name apksigner | sort -V | tail -n 1)
 
-          if [ ! -f "$APK" ]; then
-            echo "::error::Debug APK not found."
-            exit 1
-          fi
+          test -f "$APK"
+          test -n "$APKSIGNER"
 
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found."
-            exit 1
-          fi
-
-          echo "===== DEBUG APK CERTIFICATE ====="
+          echo "===== ACTUAL APK CERTIFICATE ====="
           "$APKSIGNER" verify --print-certs "$APK" | tee debug_certs.txt
 
           {
-            echo "## Debug APK"
+            echo "## Nan Debug APK fingerprints"
             echo '```text'
             cat debug_certs.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-          echo "===== DEBUG KEYSTORE SHA ====="
-          keytool -list -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey |
-            grep -E 'SHA1:|SHA256:'
 
       - name: Build Release APK
         if: steps.release_check.outputs.has_release == 'true'
@@ -125,7 +131,7 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease --no-daemon
 
-      - name: Verify Release APK and print SHA fingerprints
+      - name: Verify Release APK
         if: steps.release_check.outputs.has_release == 'true'
         shell: bash
         run: |
@@ -137,34 +143,31 @@ jobs:
           RELEASE_APK=$(find app/build/outputs/apk/release \
             -name "*.apk" | head -n 1)
 
-          if [ -z "$RELEASE_APK" ]; then
-            echo "::error::Release APK not found."
-            exit 1
-          fi
+          test -n "$RELEASE_APK"
 
           echo "===== RELEASE APK CERTIFICATE ====="
           "$APKSIGNER" verify --print-certs "$RELEASE_APK" |
             tee release_certs.txt
 
           {
-            echo "## Release APK"
+            echo "## Nan Release APK fingerprints"
             echo '```text'
             cat release_certs.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-          echo "===== RELEASE KEYSTORE SHA ====="
-          keytool -list -v \
-            -keystore my-upload-key.jks \
-            -storepass "${{ secrets.STORE_PASSWORD }}" \
-            -alias upload |
-            grep -E 'SHA1:|SHA256:'
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Nan-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Debug Keystore Backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nan-debug-keystore-backup
+          path: ~/.android/debug.keystore
           if-no-files-found: error
 
       - name: Upload Release APK
