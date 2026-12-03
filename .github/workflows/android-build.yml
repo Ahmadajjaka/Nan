@@ -32,6 +32,9 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
       - name: Check Project Files
         run: |
           echo "Project root:"
@@ -60,8 +63,25 @@ jobs:
         run: |
           ./gradlew --version
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Generate Debug Keystore
+        run: |
+          keytool -genkeypair \
+            -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Print Debug SHA Fingerprints
+        run: |
+          keytool -list -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey
 
       - name: Build Debug APK
         run: |
@@ -70,30 +90,6 @@ jobs:
       - name: Locate APK
         run: |
           find app/build/outputs/apk -name "*.apk" -type f
-
-      - name: Generate Debug Keystore if Missing
-        run: |
-          mkdir -p "$HOME/.android"
-
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair \
-              -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Print Debug SHA Fingerprints
-        run: |
-          keytool -list -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey
 
       - name: Verify APK Signature
         run: |
